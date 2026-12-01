@@ -29,6 +29,7 @@ function internal_link() {
         research: "#tab-research-content",
         publications: "#tab-publications-content",
         awards: "#tab-awards-content",
+        teaching: "#tab-teaching-content",
         advising: "#tab-advising-content",
         service: "#tab-service-content",
         contact: "#tab-contact-content",
