@@ -398,8 +398,21 @@ ol li ol li {
 /* Success Labels */
 .label-success {
 	background-color: var(--status-success) !important;
+	border: 1px solid var(--status-success);
 	padding: 0.3em 0.8em;
 	border-radius: 999px;
+	transition: var(--transition);
+}
+
+.label-success:has(a):hover {
+	background-color: white !important;
+	color: var(--status-success) !important;
+	border-color: var(--status-success) !important;
+}
+
+.label-success:has(a):hover a,
+.label-success:has(a):hover font {
+	color: var(--status-success) !important;
 }
 
 /* Submission Status */
