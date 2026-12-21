@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="author" content="Yongjie Huang">
+<title>Cloud Particle Lab: from aerosol to rain</title>
+<meta name="claude:search" content="An interactive 3D cloud physics lab that follows a particle from aerosol to rain through ten stations. Students turn and zoom 3D scenes, move sliders, watch live plots and answer predict-then-test questions on activation, condensation, collision, ice nucleation, vapor growth, riming, secondary ice, melting and raindrop breakup. A teaching simulator for cloud microphysics.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="home">
+<header><div class="brand"><h1>Cloud Particle Lab</h1><p id="credit">By Yongjie Huang, with help from Claude Code</p></div><nav id="nav" aria-label="Stations"></nav></header>
+<main>
+  <aside id="guide">
+    <h2 id="title"></h2><div id="lead"></div>
+    <section id="question"></section>
+    <p id="note"></p>
+    <div id="steps"><button id="back" type="button">Back</button><button id="next" type="button" class="primary"></button></div>
+  </aside>
+  <section id="scene" aria-label="3D view">
+    <div id="stage"><canvas id="view" tabindex="0" aria-label="3D view of the current station. Drag or use the arrow keys to turn, scroll or use plus and minus to zoom."></canvas>
+    <div id="labels"></div></div>
+    <div id="scale" hidden><i></i><span></span></div>
+    <div id="no-gl" role="alert" hidden>This lab needs WebGL 2, which this browser did not provide. Try a current version of Chrome, Edge, Firefox or Safari. <small></small></div>
+    <div id="under">
+      <div id="transport">
+        <button id="play" type="button" class="primary">Pause</button><button id="restart" type="button">Restart</button><button id="recenter" type="button">Reset view</button>
+        <fieldset><legend>Speed</legend>
+          <label><input type="radio" name="speed" value="0.25"><span>¼×</span></label><label><input type="radio" name="speed" value="1" checked><span>1×</span></label><label><input type="radio" name="speed" value="4"><span>4×</span></label></fieldset>
+        <span id="lapse"></span>
+      </div>
+      <div id="ruler" role="img" aria-label="Particle diameter on a logarithmic scale from 10 nanometers to 1 centimeter"></div>
+    </div>
+  </section>
+  <aside id="bench" aria-label="Controls and measurements">
+    <form id="controls" onsubmit="return false"></form>
+    <figure id="chart"><h3></h3><div class="legend"></div><div class="plot"><svg role="img"></svg><div class="tip" hidden></div></div><details><summary>Data table</summary><table></table></details></figure>
+    <dl id="readouts"></dl>
+  </aside>
+</main>
+<script src="physics.js"></script><script src="vendor/three.min.js"></script><script src="engine.js"></script><script src="chart.js"></script><script src="stations.js"></script><script src="app.js"></script>
+</body>
+</html>
