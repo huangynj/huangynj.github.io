@@ -52,9 +52,12 @@
   }
   /* Particle materials from v2. They write display colour (alpha 1) into the solid-pass target, which three.js
    * leaves linear and without tone mapping, so ACES tone mapping and sRGB encoding are applied in the shader. */
-  // In-cloud surroundings for reflections and refraction: bright above, grey horizon, darker ground, and the sun.
-  const SKY_GLSL=`uniform vec3 uSunDir; const vec3 sunColor=vec3(1.,.95,.84);
-  vec3 skyEnv(vec3 d){vec3 c=mix(vec3(.62,.70,.76),d.y>0.?vec3(.86,.91,.96):vec3(.30,.37,.38),1.-exp(-abs(d.y)*(d.y>0.?2.:4.)));
+  // Daylight sky from v2's cloud overview, as display colours: zenith, horizon, below the horizon, sun.
+  const SKY={top:[.173,.424,.671],mid:[.839,.902,.937],low:[.498,.573,.612],sun:[1,.949,.839]};
+  const glslVec=c=>'vec3('+c.map(v=>v.toFixed(3)).join(',')+')';
+  // One sky for the visible background, the particle reflection map and the water refraction.
+  const SKY_GLSL=`uniform vec3 uSunDir; const vec3 sunColor=${glslVec(SKY.sun)};
+  vec3 skyEnv(vec3 d){vec3 c=mix(${glslVec(SKY.mid)},d.y>0.?${glslVec(SKY.top)}:${glslVec(SKY.low)},(1.-exp(-abs(d.y)*(d.y>0.?2.:4.)))*(d.y>0.?1.156:1.019));
     float s=max(dot(d,uSunDir),0.);return c+sunColor*(.35*pow(s,6.)+.9*pow(s,180.));}`;
   // three.js ACES filmic tone mapping (exposure 1.05, as in v2), then sRGB encoding.
   const DISPLAY_GLSL=`
@@ -72,7 +75,7 @@
     vec3 col=pow(diffuseColor.rgb,vec3(1./2.2));
     outgoingLight=max(skyEnv(e)*col*mix(.62,1.12,nv)+skyEnv(reflect(-vW,nW))*fr+sp*.9*sunColor+col*.07,0.); }
 `;
-  function particleMaterial(kind,sunDir){
+  function particleMaterial(kind,sunDir,ground=false){
     const m=kind==='water'?new THREE.MeshPhysicalMaterial({roughness:.04,ior:1.33})
       :kind==='ice'?new THREE.MeshPhysicalMaterial({roughness:.22,metalness:0,clearcoat:.6,clearcoatRoughness:.2,sheen:.4,sheenColor:new THREE.Color(.8,.9,1),envMapIntensity:1.1})
       :new THREE.MeshStandardMaterial({roughness:.72,metalness:0});
@@ -82,8 +85,16 @@
       sh.fragmentShader=sh.fragmentShader.replace('#include <common>','#include <common>\n'+SKY_GLSL+DISPLAY_GLSL)
         .replace('#include <opaque_fragment>',(kind==='water'?REFRACT:'')+'#include <opaque_fragment>')
         .replace('#include <tonemapping_fragment>',kind==='water'?'':'gl_FragColor.rgb=toDisplay(gl_FragColor.rgb);');
+      if(ground){
+        sh.vertexShader=sh.vertexShader.replace('#include <common>','#include <common>\nvarying vec3 vGroundWorld;')
+          .replace('#include <project_vertex>','#include <project_vertex>\nvGroundWorld=(modelMatrix*vec4(transformed,1.)).xyz;');
+        sh.fragmentShader=sh.fragmentShader.replace('#include <common>','#include <common>\nvarying vec3 vGroundWorld;')
+          .replace('gl_FragColor.rgb=toDisplay(gl_FragColor.rgb);',`gl_FragColor.rgb=toDisplay(gl_FragColor.rgb);
+          vec3 toGround=vGroundWorld-cameraPosition;   // distant ground fades into the sky at the horizon
+          gl_FragColor.rgb=mix(gl_FragColor.rgb,skyEnv(normalize(toGround)),smoothstep(30.,75.,length(toGround)));gl_FragColor.a=0.;`);
+      }
     };
-    m.customProgramCacheKey=()=>'cloud-lab-'+kind;
+    m.customProgramCacheKey=()=>'cloud-lab-'+kind+(ground?'-ground':'');
     return m;
   }
   // Fixed random orientation per particle ID, so lumps and crystals do not all face the same way.
@@ -118,6 +129,7 @@
   precision highp sampler3D;
   in vec2 vUv; out vec4 fragColor;
   uniform sampler3D volume; uniform sampler2D sceneColor; uniform sampler2D sceneDepth; // solid pass at 2x2 resolution
+  ${SKY_GLSL}
   uniform vec3 eye; uniform vec3 forward; uniform vec3 right; uniform vec3 up;
   uniform float particleFocus; uniform float aspect; uniform float tanHalf; uniform float opacity; uniform float cutaway;
   const vec3 lo=vec3(-6.,.8,-3.5), hi=vec3(7.,12.7,3.5);
@@ -132,8 +144,7 @@
   void main(){
     vec2 uv=vUv;
     vec3 ray=normalize(forward+(uv.x*2.-1.)*right*aspect*tanHalf+(uv.y*2.-1.)*up*tanHalf);
-    vec3 bg=mix(vec3(.35,.52,.65),vec3(.055,.14,.24),clamp(ray.y*.75+.45,0.,1.));
-    bg+=vec3(.08,.055,.02)*pow(max(0.,dot(ray,normalize(vec3(-.6,.8,.5)))),16.);
+    vec3 bg=skyEnv(ray);
     // Anti-aliasing: average the covered samples of the 2x2 solid pass and stop the march at the nearest one.
     ivec2 base=ivec2(gl_FragCoord.xy)*2;vec4 surface=vec4(0);float depth=1.,covered=0.;
     for(int k=0;k<4;k++){ivec2 q=base+ivec2(k&1,k>>1);float z=texelFetch(sceneDepth,q,0).r;
@@ -280,8 +291,8 @@
       const rod=new Shape().unitRod().geometry();
       // Sun from the same direction that lights the cloud volume, soft sky light, and reflections of the surroundings.
       const sunDir=this.sunDir={value:new THREE.Vector3(-.6,1,.5).normalize()},srgb=(r,g,b)=>new THREE.Color().setRGB(r,g,b,THREE.SRGBColorSpace);
-      scene.add(new THREE.HemisphereLight(srgb(.91,.94,.97),srgb(.30,.37,.38),.9));
-      const sun=new THREE.DirectionalLight(srgb(1,.95,.84),2.2);sun.position.copy(sunDir.value);scene.add(sun);
+      scene.add(new THREE.HemisphereLight(srgb(...SKY.top).lerp(new THREE.Color(1,1,1),.35),srgb(...SKY.low),.9));   // as v2
+      const sun=new THREE.DirectionalLight(srgb(...SKY.sun),2.2);sun.position.copy(sunDir.value);scene.add(sun);
       const envScene=new THREE.Scene();
       envScene.add(new THREE.Mesh(new THREE.SphereGeometry(10,32,16),new THREE.ShaderMaterial({uniforms:{uSunDir:sunDir},side:THREE.BackSide,depthWrite:false,
         vertexShader:'varying vec3 vD; void main(){vD=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
@@ -293,9 +304,9 @@
         const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(pos,3));g.setAttribute('normal',new THREE.BufferAttribute(nor,3));return g;
       };
       const water=particleMaterial('water',sunDir),ice=particleMaterial('ice',sunDir),matte=particleMaterial('matte',sunDir);
-      this.ground=new Instances(scene,new Shape().geometry(),this.backMaterial,1);
-      this.ground.geometry.setAttribute('position',new THREE.Float32BufferAttribute([-7,0,-5,7,0,-5,-7,0,5,7,0,-5,7,0,5,-7,0,5],3));
-      this.ground.scaled(0,0,0,1,1,1,[.20,.30,.27]);this.ground.end();
+      // Ground as in v2: matte green (#6f8a5c), lit like the particles, wide enough to fade out before the far plane.
+      const groundMaterial=particleMaterial('matte',sunDir,true);groundMaterial.color=srgb(.435,.541,.361);
+      const ground=new THREE.Mesh(new THREE.CircleGeometry(120,128).rotateX(-Math.PI/2),groundMaterial);ground.frustumCulled=false;scene.add(ground);
       this.backRods=new Instances(scene,rod,this.backMaterial,512);
       this.frontRods=new Instances(scene,rod,this.frontMaterial,8192);
       this.drops=new Instances(scene,geometry(smooth(ico(3))),water,1024,true);
@@ -311,7 +322,7 @@
       density.format=THREE.RedFormat;density.type=THREE.UnsignedByteType;density.minFilter=density.magFilter=THREE.LinearFilter;density.unpackAlignment=1;density.needsUpdate=true;
       this.uniforms={volume:{value:density},sceneColor:{value:this.target.texture},sceneDepth:{value:this.target.depthTexture},
         eye:{value:new THREE.Vector3()},forward:{value:new THREE.Vector3()},right:{value:new THREE.Vector3()},up:{value:new THREE.Vector3()},
-        aspect:{value:1},tanHalf:{value:1},opacity:{value:.65},cutaway:{value:1},particleFocus:{value:1}};
+        aspect:{value:1},tanHalf:{value:1},uSunDir:this.sunDir,opacity:{value:.65},cutaway:{value:1},particleFocus:{value:1}};
       this.volumeMaterial=new THREE.ShaderMaterial({glslVersion:THREE.GLSL3,vertexShader:quadVS,fragmentShader:volumeFS,uniforms:this.uniforms,depthTest:false,depthWrite:false});
       this.quadScene=new THREE.Scene();this.quadCamera=new THREE.OrthographicCamera(-1,1,1,-1,0,1);
       const quad=new THREE.Mesh(new THREE.PlaneGeometry(2,2),this.volumeMaterial);quad.frustumCulled=false;this.quadScene.add(quad);
@@ -366,8 +377,16 @@
       let rods=back;
       const line=(a,b,color,r=.014)=>rods.rod(a[0],a[1],a[2],b[0],b[1],b[2],r,color[0],color[1],color[2]);
       for(let x=-6;x<=6;x+=2){line([x,.01,-4],[x,.01,4],[.29,.39,.35],.008);line([-6,.01,x*.65],[6,.01,x*.65],[.29,.39,.35],.008);}
-      const levels=[[1,'Cloud base · 1 km',[.55,.73,.85]], [1+c.temperature/6,'0 °C',[1,.77,.40]],[1+(c.temperature+38)/6,'−38 °C',[.95,.58,.95]]];
-      for(const [y,,color] of levels)if(y>0&&y<12){for(let x=-3;x<3.5;x+=.4)line([x,y,0],[x+.23,y,0],color,.012);}
+      const levels=[[1,'Cloud base · 1 km',[.22,.52,1]], [1+c.temperature/6,'0 °C',[1,.60,.10]],[1+(c.temperature+38)/6,'−38 °C',[.86,.26,.92]]];
+      // Each level is a bold dashed rectangle around the cloud, readable from any side. It is drawn with the
+      // particles, so "Reveal particles through cloud" also shows it inside the cloud.
+      rods=front;
+      const corners=[[-3.5,-3],[4.5,-3],[4.5,3],[-3.5,3]];
+      for(const [y,,color] of levels)if(y>0&&y<12)corners.forEach(([x0,z0],i)=>{
+        const [x1,z1]=corners[(i+1)%4],len=Math.hypot(x1-x0,z1-z0);
+        for(let t=0;t<len;t+=.55){const a=t/len,b=Math.min(t+.35,len)/len;line([x0+(x1-x0)*a,y,z0+(z1-z0)*a],[x0+(x1-x0)*b,y,z0+(z1-z0)*b],color,.032);}
+      });
+      rods=back;
       function arrow(a,b,color){line(a,b,color,.028);const dir=V.unit(V.sub(a,b)),side=V.unit(V.cross(dir,[0,0,1]));for(const sign of [-1,1])line(b,b.map((v,k)=>v+dir[k]*.22+side[k]*sign*.14),color,.025);}
       // Animated tracers use the actual imposed airflow, not the particle settling velocity.
       for(let y=.8;y<10.5;y+=1.4){
@@ -423,11 +442,11 @@
       u.eye.value.set(...cam.eye);u.forward.value.set(...cam.forward);u.right.value.set(...cam.right);u.up.value.set(...cam.up);
       u.aspect.value=cam.aspect;u.tanHalf.value=cam.tanHalf;u.opacity.value=options.opacity;u.cutaway.value=options.cutaway?1:0;u.particleFocus.value=options.particleFocus?1:0;
       three.setRenderTarget(null);three.render(this.quadScene,this.quadCamera);this.frameCount++;
-      const tags=[...levels.filter(([y])=>y>0&&y<12).map(([y,text])=>({p:[3.5,y,0],text:text+(text==='Cloud base · 1 km'?'':' · '+y.toFixed(1)+' km')})),{p:[-2,11.5,0],text:'ANVIL / ICE'},{p:[-.7,7.1,0],text:'↑ '+c.updraft+' m/s core'},{p:[2.5,6.5,0],text:'↓ '+c.downdraft+' m/s downdraft'}];
+      const tags=[...levels.filter(([y])=>y>0&&y<12).map(([y,text,color])=>({p:[4.5,y,0],color,text:text+(text==='Cloud base · 1 km'?'':' · '+y.toFixed(1)+' km')})),{p:[-2,11.5,0],text:'ANVIL / ICE'},{p:[-.7,7.1,0],text:'↑ '+c.updraft+' m/s core'},{p:[2.5,6.5,0],text:'↓ '+c.downdraft+' m/s downdraft'}];
       tags.push(...(options.timelineEvents||[]).slice(-2).map(e=>({p:e.position.map(v=>v/1000),text:e.kind+' · '+e.time.toFixed(1)+' s',event:true})));
       if(options.historyCursor)tags.push({p:options.historyCursor.position.map(v=>v/1000),text:'History · '+options.historyCursor.time.toFixed(1)+' s',event:true});
       tags.push(...interactionEvents.slice(-2).map(e=>({p:[e.x/1000,e.y/1000,e.z/1000],text:e.text,event:true})));
-      this.labels.replaceChildren(...tags.map(tag=>{const el=document.createElement('span'),a=this.project(tag.p);el.className='world-label'+(tag.event?' interaction-label':'');el.textContent=tag.text;el.style.left=Math.max(3,Math.min(77,a[0]*100))+'%';el.style.top=Math.max(8,Math.min(91,a[1]*100))+'%';return el;}));
+      this.labels.replaceChildren(...tags.map(tag=>{const el=document.createElement('span'),a=this.project(tag.p);el.className='world-label'+(tag.event?' interaction-label':'');el.textContent=tag.text;if(tag.color)el.style.borderLeft='4px solid rgb('+tag.color.map(v=>Math.round(v*255))+')';el.style.left=Math.max(3,Math.min(77,a[0]*100))+'%';el.style.top=Math.max(8,Math.min(91,a[1]*100))+'%';return el;}));
     }
   }
   window.CloudRenderer=CloudRenderer;
